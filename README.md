@@ -178,3 +178,9 @@ const int KRITIK_CM      = 10;    // Continuous max-volume alert threshold (cm)
 ## License
 
 This project is open source and available under the [MIT License](https://opensource.org/licenses/MIT).
+
+## DEMO
+
+https://github.com/user-attachments/assets/fcf5e017-636d-4e3e-b087-2c0ac806718a
+
+
