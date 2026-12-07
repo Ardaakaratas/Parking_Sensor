@@ -1,40 +1,40 @@
 /*
- * Arduino Park Sensörü (Mesafeye Göre Ses Seviyesi + 4 Pinli I2C LCD)
- * -------------------------------------------------------------------
- * Bağlantılar:
- *   HC-SR04  : VCC -> 5V, GND -> GND, TRIG -> D9, ECHO -> D8
- *   Buzzer   : (+) -> 330 Ohm direnç -> D6 (PWM), (-) -> GND
- *   I2C LCD  : VCC -> 5V, GND -> GND, SDA -> A4, SCL -> A5
+ * Arduino Parking Sensor (Distance-Based PWM Volume + 4-Pin I2C LCD)
+ * ------------------------------------------------------------------
+ * Wiring:
+ *   HC-SR04 : VCC -> 5V, GND -> GND, TRIG -> D9, ECHO -> D8
+ *   Buzzer  : (+) -> 2x 330 Ohm parallel (165 Ohm) -> D6 (PWM), (-) -> GND
+ *   I2C LCD : VCC -> 5V, GND -> GND, SDA -> A4, SCL -> A5
  */
 
 #include <Wire.h>
 #include "I2C_LCD.h"
 
-// ---------------- PIN VE AYAR TANIMLARI ----------------
+// ---------------- PIN & CONFIGURATION DEFINITIONS ----------------
 const uint8_t TRIG_PIN   = 9;
 const uint8_t ECHO_PIN   = 8;
-const uint8_t BUZZER_PIN = 6; // PWM destekli pin (~980 Hz)
+const uint8_t BUZZER_PIN = 6; // PWM pin (~980 Hz on Uno/Nano D5/D6)
 
-// Elindeki buzzer "Aktif Buzzer" ise bunu true yapabilirsin.
-// Pasif buzzerda en yüksek ses PWM 127 (%50 doluluk) değerinde elde edilir.
+// Set to true if using an Active Buzzer.
+// On a Passive Buzzer, maximum volume is achieved at PWM 127 (50% duty cycle).
 const bool AKTIF_BUZZER  = false;
 
-const int MAX_UYARI_CM   = 50; // Bu mesafenin altında uyarı başlar
-const int KRITIK_CM      = 10; // Bu mesafede maksimum ses + sürekli uyarı
+const int MAX_UYARI_CM   = 50; // Warning zone threshold (cm)
+const int KRITIK_CM      = 10; // Continuous max-volume alert threshold (cm)
 const int MENZIL_DISI    = 999;
 
 const uint8_t SES_MIN    = AKTIF_BUZZER ? 45  : 12;
 const uint8_t SES_MAX    = AKTIF_BUZZER ? 255 : 127;
 
-// Zamanlama aralıkları (ms) - delay() yerine millis() kullanılır
+// Non-blocking timing intervals (ms) using millis()
 const unsigned long OLCUM_ARALIGI_MS = 60;
 const unsigned long LCD_ARALIGI_MS   = 150;
 const unsigned long BIP_SURESI_MS    = 55;
 
-// ---------------- NESNELER VE DEĞİŞKENLER ----------------
+// ---------------- OBJECTS & STATE VARIABLES ----------------
 I2C_LCD lcd(16, 2);
 
-// HC-SR04 sıçramalarını filtrelemek için 3 örneklik medyan tamponu
+// 3-sample ring buffer for median filtering (removes ultrasonic spikes)
 int olcumTampon[3] = {MENZIL_DISI, MENZIL_DISI, MENZIL_DISI};
 uint8_t tamponIndeks = 0;
 int mesafeCm = MENZIL_DISI;
@@ -45,9 +45,9 @@ unsigned long sonBipZamani   = 0;
 bool buzzerAcik = false;
 uint8_t aktifSesSeviyesi = 0;
 
-// ---------------- YARDIMCI FONKSİYONLAR ----------------
+// ---------------- HELPER FUNCTIONS ----------------
 
-// 3 sayının ortancasını (medyan) döner -> tekil hatalı ölçümleri eler
+// Returns the median of 3 integers to filter out single-frame glitches
 int medyan3(int a, int b, int c) {
   if (a > b) { int t = a; a = b; b = t; }
   if (b > c) { int t = b; b = c; c = t; }
@@ -62,7 +62,7 @@ int hamMesafeOlc() {
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
 
-  // 30000 us zaman aşımı (~5 metre), sensör boşluğa bakarken kilitlenmeyi önler
+  // 30,000 us timeout (~5 m) prevents the loop from stalling in open space
   unsigned long sure = pulseIn(ECHO_PIN, HIGH, 30000UL);
   if (sure == 0) {
     return MENZIL_DISI;
@@ -76,7 +76,7 @@ int hamMesafeOlc() {
 }
 
 void lcdGuncelle(int cm) {
-  // Satır 0: Mesafe bilgisi (16 karaktere tamamlanır, titreme olmaz)
+  // Line 0: Distance readout (padded to 16 chars to avoid screen flicker)
   lcd.setCursor(0, 0);
   if (cm == MENZIL_DISI) {
     lcd.print("Mesafe: >400 cm ");
@@ -86,21 +86,21 @@ void lcdGuncelle(int cm) {
     lcd.print(satir0);
   }
 
-  // Satır 1: Durum ve görsel yakınlık çubuğu
+  // Line 1: Status text and visual proximity bar
   lcd.setCursor(0, 1);
   if (cm > MAX_UYARI_CM) {
     lcd.print("Durum: GUVENLI  ");
   } else if (cm <= KRITIK_CM) {
     lcd.print("DUR! COK YAKIN! ");
   } else {
-    // 11..50 cm arası 8 blokluk yakınlık barı: "YAKIN [#####   ]"
+    // 8-block proximity bar for 11..50 cm: "YAKIN [#####   ]"
     int doluBlok = map(cm, KRITIK_CM, MAX_UYARI_CM, 8, 1);
     doluBlok = constrain(doluBlok, 1, 8);
 
     lcd.print("YAKIN [");
     for (int i = 0; i < 8; i++) {
       if (i < doluBlok) {
-        lcd.write(0xFF); // HD44780 tam dolu blok karakteri
+        lcd.write(0xFF); // HD44780 solid full-block character
       } else {
         lcd.print(' ');
       }
@@ -111,7 +111,7 @@ void lcdGuncelle(int cm) {
 
 void buzzerGuncelle(int cm, unsigned long simdi) {
   if (cm > MAX_UYARI_CM) {
-    // Güvenli bölge: Sessiz
+    // Safe zone: silent
     analogWrite(BUZZER_PIN, 0);
     buzzerAcik = false;
     aktifSesSeviyesi = 0;
@@ -119,21 +119,21 @@ void buzzerGuncelle(int cm, unsigned long simdi) {
   }
 
   if (cm <= KRITIK_CM) {
-    // Kritik bölge: Maksimum ses seviyesi, sürekli uyarı
+    // Critical zone: continuous alert at maximum volume
     analogWrite(BUZZER_PIN, SES_MAX);
     buzzerAcik = true;
     aktifSesSeviyesi = SES_MAX;
     return;
   }
 
-  // Uyarı bölgesi (11..50 cm): Yaklaştıkça ses seviyesi artsın, bip aralığı kısalsın
+  // Warning zone (11..50 cm): increase volume and shorten beep gap as distance drops
   uint8_t hedefSes = (uint8_t)map(cm, KRITIK_CM, MAX_UYARI_CM, SES_MAX, SES_MIN);
   hedefSes = constrain(hedefSes, SES_MIN, SES_MAX);
 
   unsigned long sessizSure = (unsigned long)map(cm, KRITIK_CM, MAX_UYARI_CM, 50, 420);
 
   if (buzzerAcik) {
-    // Çalarken mesafe değişirse ses seviyesini anında güncelle
+    // Update volume immediately if distance changes mid-beep
     if (aktifSesSeviyesi != hedefSes) {
       analogWrite(BUZZER_PIN, hedefSes);
       aktifSesSeviyesi = hedefSes;
@@ -162,29 +162,29 @@ void setup() {
   analogWrite(BUZZER_PIN, 0);
 
   Serial.begin(9600);
-  Serial.println(F("Park Sensoru baslatiliyor..."));
+  Serial.println(F("Starting Parking Sensor..."));
 
   bool lcdBulundu = lcd.begin();
   if (lcdBulundu) {
-    Serial.print(F("I2C LCD bulundu, adres: 0x"));
+    Serial.print(F("I2C LCD detected at address: 0x"));
     Serial.println(lcd.address(), HEX);
   } else {
-    Serial.println(F("UYARI: Standart I2C LCD bulunamadi. Tum I2C hatti taraniyor..."));
+    Serial.println(F("WARNING: Standard I2C LCD not found. Scanning full I2C bus..."));
     uint8_t bulunan = 0;
     for (uint8_t addr = 0x03; addr <= 0x77; addr++) {
       Wire.beginTransmission(addr);
       if (Wire.endTransmission() == 0) {
-        Serial.print(F("  -> I2C cihaz bulundu: 0x"));
+        Serial.print(F("  -> I2C device found at: 0x"));
         Serial.println(addr, HEX);
         bulunan++;
       }
     }
     if (bulunan == 0) {
-      Serial.println(F("  -> Hicbir I2C cihaz yanit vermedi (SDA=A4, SCL=A5, VCC, GND kontrol edin)."));
+      Serial.println(F("  -> No I2C devices responded (check SDA=A4, SCL=A5, VCC, GND)."));
     }
   }
 
-  // Açılış ekranı ve kısa onay bipi
+  // Startup splash screen and short confirmation beep
   lcd.setCursor(0, 0);
   lcd.print("  Park Sensoru  ");
   lcd.setCursor(0, 1);
@@ -201,7 +201,7 @@ void setup() {
 void loop() {
   unsigned long simdi = millis();
 
-  // 1. Düzenli aralıklarla mesafe ölçümü
+  // 1. Periodic distance measurement with median filtering
   if (simdi - sonOlcumZamani >= OLCUM_ARALIGI_MS) {
     sonOlcumZamani = simdi;
 
@@ -210,21 +210,21 @@ void loop() {
     mesafeCm = medyan3(olcumTampon[0], olcumTampon[1], olcumTampon[2]);
   }
 
-  // 2. Buzzer ses seviyesi ve bip kontrolü (anlık tepki)
+  // 2. Real-time buzzer volume and beep control
   buzzerGuncelle(mesafeCm, simdi);
 
-  // 3. LCD ekran ve Seri Port güncellemesi
+  // 3. Periodic LCD refresh and Serial telemetry
   if (simdi - sonLcdZamani >= LCD_ARALIGI_MS) {
     sonLcdZamani = simdi;
     lcdGuncelle(mesafeCm);
 
-    Serial.print(F("Mesafe: "));
+    Serial.print(F("Distance: "));
     if (mesafeCm == MENZIL_DISI) {
       Serial.print(F(">400"));
     } else {
       Serial.print(mesafeCm);
     }
-    Serial.print(F(" cm | Ses PWM: "));
+    Serial.print(F(" cm | Audio PWM: "));
     Serial.println(aktifSesSeviyesi);
   }
 }
