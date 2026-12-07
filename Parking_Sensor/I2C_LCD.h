@@ -5,8 +5,8 @@
 #include <Wire.h>
 #include <Print.h>
 
-// Standart PCF8574 tabanlı 4 pinli (I2C) 16x2 LCD sürücüsü
-// Otomatik I2C adres taraması (0x27, 0x3F ve diğer PCF8574 adresleri) destekler.
+// Lightweight PCF8574-based 4-pin (I2C) 16x2 HD44780 LCD driver.
+// Supports automatic I2C address detection (0x27, 0x3F, and all PCF8574/A addresses).
 class I2C_LCD : public Print {
 public:
   I2C_LCD(uint8_t cols = 16, uint8_t rows = 2)
@@ -21,19 +21,19 @@ public:
     expanderWrite(0x00);
     delay(100);
 
-    // HD44780 4-bit başlatma dizisi
+    // HD44780 4-bit initialization sequence
     write4bits(0x30);
     delayMicroseconds(4500);
     write4bits(0x30);
     delayMicroseconds(4500);
     write4bits(0x30);
     delayMicroseconds(150);
-    write4bits(0x20); // 4-bit moda geç
+    write4bits(0x20); // Switch to 4-bit mode
 
-    command(0x28); // 4-bit, 2 satır, 5x8 font
-    command(0x0C); // Ekran açık, imleç kapalı
+    command(0x28); // 4-bit, 2 lines, 5x8 font
+    command(0x0C); // Display ON, cursor OFF
     clear();
-    command(0x06); // Soldan sağa yazım
+    command(0x06); // Entry mode: left-to-right
 
     return _found;
   }
@@ -59,7 +59,7 @@ public:
   }
 
   size_t write(uint8_t value) override {
-    send(value, 0x01); // RS = 1 (veri)
+    send(value, 0x01); // RS = 1 (data)
     return 1;
   }
 
@@ -73,7 +73,7 @@ private:
   static const uint8_t BIT_EN = 0x04;
 
   uint8_t scanAddress() {
-    // Önce en yaygın iki adresi kontrol et
+    // Probe the two most common PCF8574 addresses first
     const uint8_t common[] = {0x27, 0x3F};
     for (uint8_t i = 0; i < 2; i++) {
       if (probe(common[i])) {
@@ -81,7 +81,7 @@ private:
         return common[i];
       }
     }
-    // Diğer PCF8574 (0x20-0x27) ve PCF8574A (0x38-0x3F) adreslerini tara
+    // Scan remaining PCF8574 (0x20-0x27) and PCF8574A (0x38-0x3F) addresses
     for (uint8_t a = 0x20; a <= 0x27; a++) {
       if (probe(a)) {
         _found = true;
@@ -104,7 +104,7 @@ private:
   }
 
   void command(uint8_t value) {
-    send(value, 0x00); // RS = 0 (komut)
+    send(value, 0x00); // RS = 0 (command)
   }
 
   void send(uint8_t value, uint8_t mode) {
