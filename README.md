@@ -2,6 +2,10 @@
 
 An ultrasonic parking sensor built with an Arduino Uno, HC-SR04 sensor, passive buzzer, and a 16x2 I2C LCD. As an obstacle gets closer, the system increases both the beep rate and the buzzer volume directly via PWM without an external amplifier or third-party LCD libraries.
 
+## Demo
+
+https://github.com/user-attachments/assets/fcf5e017-636d-4e3e-b087-2c0ac806718a
+
 ## Features
 
 - **PWM Volume Control:** Drives a passive buzzer on Pin `6` (~980 Hz) using `analogWrite()` duty-cycle control to scale volume with distance.
@@ -77,8 +81,4 @@ const bool AKTIF_BUZZER  = false; // Set true for an active buzzer (PWM 45..255)
 const int MAX_UYARI_CM   = 50;    // Warning threshold (cm)
 const int KRITIK_CM      = 10;    // Continuous alert threshold (cm)
 ```
-## DEMO
-
-https://github.com/user-attachments/assets/fcf5e017-636d-4e3e-b087-2c0ac806718a
-
 
